@@ -34,8 +34,7 @@ impl TrayMenu {
 
         tray.run(move |event| {
             if let Event::Menu(id) = event
-                && let Ok(index) = usize::try_from(id.0)
-                && let Some(handler) = handlers.get(index)
+                && let Some(handler) = get_handler(id.0, &handlers)
             {
                 handler.borrow_mut()();
                 match build_menu(&entries) {
@@ -55,8 +54,7 @@ fn build_menu(entries: &[MenuEntry]) -> ldtray::Result<(Menu, Vec<Handler>)> {
     fn build_item(entry: &MenuEntry, handlers: &mut Vec<Handler>) -> ldtray::Result<MenuItem> {
         match &entry.kind {
             EntryKind::Button { handler, checked } => {
-                let id = u32::try_from(handlers.len())
-                    .map_err(|_| ldtray::Error::Backend("too many tray menu buttons".to_owned()))?;
+                let id = get_new_id(handlers)?;
                 handlers.push(handler.clone());
                 Ok(match checked {
                     Some(checked) => MenuItem::checkbox(id, &entry.label, checked.get()),
@@ -82,9 +80,22 @@ fn build_menu(entries: &[MenuEntry]) -> ldtray::Result<(Menu, Vec<Handler>)> {
     Ok((menu, handlers))
 }
 
+fn get_new_id(handlers: &[Handler]) -> ldtray::Result<u32> {
+    handlers
+        .len()
+        .checked_add(1)
+        .and_then(|id| u32::try_from(id).ok())
+        .ok_or_else(|| ldtray::Error::Backend("too many tray menu buttons".to_owned()))
+}
+
+fn get_handler(menu_id: u32, handlers: &[Handler]) -> Option<&Handler> {
+    let index = usize::try_from(menu_id.checked_sub(1)?).ok()?;
+    handlers.get(index)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::build_menu;
+    use super::{build_menu, get_handler};
     use crate::menu::{Button, SingleSelectList};
     use ldtray::MenuItem;
     use std::cell::Cell;
@@ -115,7 +126,11 @@ mod tests {
                 assert_eq!(items.len(), 2);
                 assert!(matches!(
                     &items[0],
-                    MenuItem::Button { id, .. } if id.0 == 0
+                    MenuItem::Button { id, .. } if id.0 == 1
+                ));
+                assert!(matches!(
+                    &items[1],
+                    MenuItem::Button { id, .. } if id.0 == 2
                 ));
                 assert!(matches!(
                     &items[0],
@@ -162,13 +177,23 @@ mod tests {
         assert!(matches!(
             &updated_menu.items()[1],
             MenuItem::Button {
+                id,
                 checked: Some(true),
                 ..
-            }
+            } if id.0 == 3
         ));
 
         assert_eq!(selected.get(), 2);
         assert!(clicked.get());
+    }
+
+    #[test]
+    fn handler_lookup_uses_one_based_menu_ids() {
+        let (_, handlers) = build_menu(&[Button::new("One", || {}).into()]).unwrap();
+
+        assert!(get_handler(0, &handlers).is_none());
+        assert!(Rc::ptr_eq(get_handler(1, &handlers).unwrap(), &handlers[0]));
+        assert!(get_handler(2, &handlers).is_none());
     }
 
     #[test]
