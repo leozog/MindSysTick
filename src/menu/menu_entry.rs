@@ -1,17 +1,47 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-pub(crate) type Handler = Rc<RefCell<Box<dyn FnMut()>>>;
+pub(crate) type CallbackHandler = Rc<RefCell<Box<dyn FnMut()>>>;
 
-pub(crate) enum EntryKind {
+pub enum MenuEntry {
     Button {
-        handler: Handler,
+        label: String,
+        handler: CallbackHandler,
         checked: Option<Rc<Cell<bool>>>,
     },
-    Submenu(Vec<MenuEntry>),
+    Submenu {
+        label: String,
+        children: Vec<MenuEntry>,
+    },
+    Separator,
+    Exit,
 }
 
-pub struct MenuEntry {
-    pub(crate) label: String,
-    pub(crate) kind: EntryKind,
+impl MenuEntry {
+    pub(crate) fn button(
+        label: impl Into<String>,
+        checked: Option<Rc<Cell<bool>>>,
+        on_click: impl FnMut() + 'static,
+    ) -> Self {
+        Self::Button {
+            label: label.into(),
+            handler: Rc::new(RefCell::new(Box::new(on_click))),
+            checked,
+        }
+    }
+
+    pub(crate) fn submenu(label: impl Into<String>, children: Vec<MenuEntry>) -> Self {
+        Self::Submenu {
+            label: label.into(),
+            children,
+        }
+    }
+
+    pub fn separator() -> Self {
+        Self::Separator
+    }
+
+    pub fn exit() -> Self {
+        Self::Exit
+    }
 }

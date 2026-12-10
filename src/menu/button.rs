@@ -1,7 +1,7 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
-use super::{EntryKind, MenuEntry};
+use super::MenuEntry;
 
 pub struct Button<F> {
     label: String,
@@ -33,16 +33,11 @@ where
         let checked = button.checked.map(|value| Rc::new(Cell::new(value)));
         let checked_on_click = checked.clone();
         let mut on_click = button.on_click;
-        let handler = Rc::new(RefCell::new(Box::new(move || {
+        MenuEntry::button(button.label, checked, move || {
             if let Some(checked) = &checked_on_click {
                 checked.set(!checked.get());
             }
             on_click();
-        }) as Box<dyn FnMut()>));
-
-        Self {
-            label: button.label,
-            kind: EntryKind::Button { handler, checked },
-        }
+        })
     }
 }

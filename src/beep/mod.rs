@@ -1,6 +1,6 @@
 mod tone;
 
-pub use self::tone::{ToneSequence, pause, tone, tone_with_volume};
+pub use self::tone::{Tone, pause, tone, tone_with_volume};
 use cpal::{
     Sample, SampleFormat,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -14,14 +14,12 @@ struct FramedTone {
     frames: u64,
 }
 
-pub fn beep(tones: impl Into<ToneSequence>, volume: f32) -> Result<(), Box<dyn std::error::Error>> {
-    let tones = tones.into().0;
-
+pub fn beep(tones: &[Tone], volume: f32) -> Result<(), Box<dyn std::error::Error>> {
     if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
         return Err("Volume must be between 0.0 and 1.0".into());
     }
 
-    for tone in &tones {
+    for tone in tones {
         if !tone.frequency.is_finite() || tone.frequency <= 0.0 {
             return Err("Invalid frequency".into());
         }
@@ -31,7 +29,7 @@ pub fn beep(tones: impl Into<ToneSequence>, volume: f32) -> Result<(), Box<dyn s
         }
     }
 
-    if tones.is_empty() {
+    if tones.is_empty() || volume == 0.0 {
         return Ok(());
     }
 
@@ -141,11 +139,11 @@ mod tests {
         for frequency in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert!(
                 beep(
-                    Tone {
+                    &[Tone {
                         frequency,
                         volume: 0.5,
                         duration: Duration::from_millis(1),
-                    },
+                    }],
                     1.0,
                 )
                 .is_err()
@@ -158,7 +156,7 @@ mod tests {
         for volume in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
             assert!(
                 beep(
-                    [Tone {
+                    &[Tone {
                         frequency: 440.0,
                         volume,
                         duration: Duration::from_millis(1),
@@ -175,11 +173,11 @@ mod tests {
         for volume in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
             assert!(
                 beep(
-                    Tone {
+                    &[Tone {
                         frequency: 440.0,
                         volume: 1.0,
                         duration: Duration::from_millis(1),
-                    },
+                    }],
                     volume
                 )
                 .is_err()
@@ -189,6 +187,6 @@ mod tests {
 
     #[test]
     fn empty_sequence_does_not_require_an_audio_device() {
-        assert!(beep(Vec::<Tone>::new(), 1.0).is_ok());
+        assert!(beep(&[], 1.0).is_ok());
     }
 }
