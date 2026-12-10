@@ -128,8 +128,8 @@ fn get_handler(menu_id: u32, handlers: &[MenuAction]) -> Option<&MenuAction> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MenuAction, build_menu, get_handler};
-    use crate::menu::{Button, MenuEntry, SingleSelectList};
+    use super::{build_menu, get_handler, MenuAction};
+    use crate::menu::MenuEntry;
     use ldtray::MenuItem;
     use std::cell::Cell;
     use std::rc::Rc;
@@ -142,14 +142,13 @@ mod tests {
         let clicked_by_button = Rc::clone(&clicked);
 
         let entries = vec![
-            SingleSelectList::new("Volume", [("Low", 1), ("High", 2)], move |value| {
-                selected_by_list.set(value)
-            })
-            .selected(1)
-            .into(),
-            Button::new("Test", move || clicked_by_button.set(true))
-                .checked(false)
-                .into(),
+            MenuEntry::single_select_list(
+                "Volume",
+                [("Low", 1), ("High", 2)],
+                Some(1),
+                move |value| selected_by_list.set(value),
+            ),
+            MenuEntry::button("Test", Some(false), move || clicked_by_button.set(true)),
         ];
 
         let built = build_menu(&entries).unwrap();
@@ -225,7 +224,7 @@ mod tests {
     #[test]
     fn separator_and_exit_entries_keep_order_and_only_exit_uses_an_id() {
         let entries = vec![
-            Button::new("Test", || {}).into(),
+            MenuEntry::button("Test", None, || {}),
             MenuEntry::separator(),
             MenuEntry::exit(),
         ];
@@ -246,7 +245,7 @@ mod tests {
 
     #[test]
     fn handler_lookup_uses_one_based_menu_ids() {
-        let built = build_menu(&[Button::new("One", || {}).into()]).unwrap();
+        let built = build_menu(&[MenuEntry::button("One", None, || {})]).unwrap();
         let handlers = &built.handlers;
 
         assert!(get_handler(0, &handlers).is_none());
@@ -263,23 +262,22 @@ mod tests {
     }
 
     #[test]
-    fn list_without_checkmarks_keeps_options_unchecked() {
-        let entries = vec![
-            SingleSelectList::new("Suspend Sound", [("15 min", 15), ("30 min", 30)], |_| {})
-                .without_checkmarks()
-                .into(),
-        ];
+    fn list_without_selection_keeps_options_unchecked() {
+        let entries = vec![MenuEntry::single_select_list(
+            "Suspend Sound",
+            [("15 min", 15), ("30 min", 30)],
+            None,
+            |_| {},
+        )];
         let built = build_menu(&entries).unwrap();
         let menu = &built.menu;
         let handlers = &built.handlers;
 
         match &menu.items()[0] {
             MenuItem::Submenu { items, .. } => {
-                assert!(
-                    items
-                        .iter()
-                        .all(|item| matches!(item, MenuItem::Button { checked: None, .. }))
-                );
+                assert!(items
+                    .iter()
+                    .all(|item| matches!(item, MenuItem::Button { checked: Some(false), .. })));
             }
             item => panic!("expected submenu, got {item:?}"),
         }
@@ -288,14 +286,44 @@ mod tests {
         let updated_menu = build_menu(&entries).unwrap();
         match &updated_menu.menu.items()[0] {
             MenuItem::Submenu { items, .. } => {
-                assert!(
-                    items
-                        .iter()
-                        .all(|item| matches!(item, MenuItem::Button { checked: None, .. }))
-                );
+                assert!(matches!(
+                    &items[0],
+                    MenuItem::Button {
+                        checked: Some(true),
+                        ..
+                    }
+                ));
+                assert!(matches!(
+                    &items[1],
+                    MenuItem::Button {
+                        checked: Some(false),
+                        ..
+                    }
+                ));
             }
             item => panic!("expected submenu, got {item:?}"),
         }
+    }
+
+    #[test]
+    fn submenu_buttons_dispatch_to_their_callbacks() {
+        let selected = Rc::new(Cell::new(false));
+        let selected_by_button = Rc::clone(&selected);
+        let entries = vec![MenuEntry::submenu(
+            "Suspend",
+            [MenuEntry::button("Resume sound", None, move || {
+                selected_by_button.set(true)
+            })],
+        )];
+
+        let built = build_menu(&entries).unwrap();
+        assert!(matches!(
+            &built.menu.items()[0],
+            MenuItem::Submenu { label, items, .. }
+                if label == "Suspend" && items.len() == 1
+        ));
+        invoke_callback(&built.handlers[0]);
+        assert!(selected.get());
     }
 
     #[test]
