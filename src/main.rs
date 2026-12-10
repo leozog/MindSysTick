@@ -6,18 +6,37 @@ mod menu;
 mod periodic_scheduler;
 mod play_alarm;
 mod resources;
+mod settings;
 
 use crate::alarm_scheduler::AlarmScheduler;
 use crate::play_alarm::play_alarm;
-use std::sync::{atomic::Ordering, Arc};
+use crate::settings::Settings;
+use std::sync::{Arc, Mutex, atomic::Ordering};
 use std::time::{Duration, Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let initial_period = Duration::from_secs(15 * 60);
+    let settings = Arc::new(Mutex::new(Settings::load()?));
+    let (initial_period, initial_volume, initial_tune) = {
+        let settings = settings
+            .lock()
+            .map_err(|error| std::io::Error::other(format!("settings lock poisoned: {error}")))?;
+        let tune = resources::tunes::TUNES
+            .iter()
+            .copied()
+            .find(|tune| tune.name == settings.tune_name())
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("unknown alarm tune in settings: {}", settings.tune_name()),
+                )
+            })?;
+        (settings.period(), settings.volume(), tune)
+    };
     let alarm_scheduler = Arc::new(AlarmScheduler::new(initial_period)?);
     let volume = Arc::clone(&alarm_scheduler.volume);
 
     let period_scheduler = Arc::clone(&alarm_scheduler);
+    let period_settings = Arc::clone(&settings);
     let period_menu = menu::MenuEntry::single_select_list(
         "Period",
         [
@@ -33,8 +52,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ],
         Some(initial_period),
         move |period| {
-            if let Err(error) = period_scheduler.update_period(period) {
-                eprintln!("Failed to update alarm period: {error}");
+            match period_scheduler.update_period(period) {
+                Ok(()) => match period_settings.lock() {
+                    Ok(mut settings) => {
+                        if let Err(error) = settings.set_period(period) {
+                            eprintln!("Failed to save alarm period: {error}");
+                        }
+                    }
+                    Err(error) => eprintln!("Failed to update settings: {error}"),
+                },
+                Err(error) => eprintln!("Failed to update alarm period: {error}"),
             }
             println!("Selected alarm period: {period:?}");
         },
@@ -68,6 +95,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let selected_volume = Arc::clone(&volume);
+    let volume_settings = Arc::clone(&settings);
     let volume_menu = menu::MenuEntry::single_select_list(
         "Volume",
         [
@@ -76,9 +104,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ("Medium", 30_u8),
             ("High", 50_u8),
         ],
-        Some(30),
+        Some(initial_volume),
         move |value| {
             selected_volume.store(value, Ordering::Relaxed);
+            match volume_settings.lock() {
+                Ok(mut settings) => {
+                    if let Err(error) = settings.set_volume(value) {
+                        eprintln!("Failed to save volume: {error}");
+                    }
+                }
+                Err(error) => eprintln!("Failed to update settings: {error}"),
+            }
             println!("Selected volume: {value}%");
         },
     );
@@ -89,12 +125,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .iter()
             .copied()
             .map(|tune| (tune.name, tune)),
-        Some(resources::tunes::DEFAULT_TUNE),
+        Some(initial_tune),
         {
             let selected_tune = Arc::clone(&alarm_scheduler.tune);
+            let tune_settings = Arc::clone(&settings);
             move |tune| match selected_tune.lock() {
                 Ok(mut selected_tune) => {
                     *selected_tune = tune;
+                    match tune_settings.lock() {
+                        Ok(mut settings) => {
+                            if let Err(error) = settings.set_tune_name(tune.name) {
+                                eprintln!("Failed to save alarm tune: {error}");
+                            }
+                        }
+                        Err(error) => eprintln!("Failed to update settings: {error}"),
+                    }
                     println!("Selected tune: {}", tune.name);
                 }
                 Err(error) => eprintln!("Failed to update alarm tune: {error}"),
