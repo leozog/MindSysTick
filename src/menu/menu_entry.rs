@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub(crate) type CallbackHandler = Rc<RefCell<Box<dyn FnMut()>>>;
+pub(crate) type ConditionalHandler = Rc<RefCell<Box<dyn FnMut() -> MenuEntry>>>;
 
 pub enum MenuEntry {
     Button {
@@ -12,6 +13,9 @@ pub enum MenuEntry {
     Submenu {
         label: String,
         children: Vec<MenuEntry>,
+    },
+    Conditional {
+        handler: ConditionalHandler,
     },
     Separator,
     Exit,
@@ -45,6 +49,12 @@ impl MenuEntry {
         Self::Submenu {
             label: label.into(),
             children: children.into_iter().collect(),
+        }
+    }
+
+    pub fn conditional(on_rebuild: impl FnMut() -> MenuEntry + 'static) -> Self {
+        Self::Conditional {
+            handler: Rc::new(RefCell::new(Box::new(on_rebuild))),
         }
     }
 

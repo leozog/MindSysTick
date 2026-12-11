@@ -1,5 +1,5 @@
 use super::{CallbackHandler, MenuEntry};
-use ldtray::{Event, Icon, Menu, MenuItem, Tray, TrayConfig};
+use ldtray::{Event, Icon, Menu, MenuItem, Tray, TrayConfig, TrayHandle};
 
 enum MenuAction {
     Callback(CallbackHandler),
@@ -43,33 +43,37 @@ impl TrayMenu {
         } = self;
         let handle = tray.handle();
 
-        tray.run(move |event| {
-            if let Event::Menu(id) = event {
-                match get_handler(id.0, &handlers) {
-                    Some(MenuAction::Callback(handler)) => {
-                        handler.borrow_mut()();
-                        match build_menu(&entries) {
-                            Ok(BuiltMenu {
-                                menu,
-                                handlers: updated_handlers,
-                            }) => match handle.set_menu(menu) {
-                                Ok(()) => handlers = updated_handlers,
-                                Err(error) => {
-                                    eprintln!("Failed to update tray menu: {error}")
-                                }
-                            },
-                            Err(error) => eprintln!("Failed to rebuild tray menu: {error}"),
-                        }
-                    }
-                    Some(MenuAction::Exit) => {
-                        if let Err(error) = handle.quit() {
-                            eprintln!("Failed to exit tray application: {error}");
-                        }
-                    }
-                    None => {}
-                }
+        tray.run(move |event| match event {
+            Event::LeftClick | Event::RightClick => {
+                refresh_menu(&entries, &handle, &mut handlers);
             }
+            Event::Menu(id) => match get_handler(id.0, &handlers) {
+                Some(MenuAction::Callback(handler)) => {
+                    handler.borrow_mut()();
+                    refresh_menu(&entries, &handle, &mut handlers);
+                }
+                Some(MenuAction::Exit) => {
+                    if let Err(error) = handle.quit() {
+                        eprintln!("Failed to exit tray application: {error}");
+                    }
+                }
+                None => {}
+            },
+            _ => {}
         })
+    }
+}
+
+fn refresh_menu(entries: &[MenuEntry], handle: &TrayHandle, handlers: &mut Vec<MenuAction>) {
+    match build_menu(entries) {
+        Ok(BuiltMenu {
+            menu,
+            handlers: updated_handlers,
+        }) => match handle.set_menu(menu) {
+            Ok(()) => *handlers = updated_handlers,
+            Err(error) => eprintln!("Failed to update tray menu: {error}"),
+        },
+        Err(error) => eprintln!("Failed to rebuild tray menu: {error}"),
     }
 }
 
@@ -94,6 +98,10 @@ fn build_menu(entries: &[MenuEntry]) -> ldtray::Result<BuiltMenu> {
                     .map(|child| build_item(child, handlers))
                     .collect::<ldtray::Result<Vec<_>>>()?;
                 Ok(MenuItem::submenu(label, children))
+            }
+            MenuEntry::Conditional { handler } => {
+                let entry = handler.borrow_mut()();
+                build_item(&entry, handlers)
             }
             MenuEntry::Separator => Ok(MenuItem::separator()),
             MenuEntry::Exit => {
@@ -128,7 +136,7 @@ fn get_handler(menu_id: u32, handlers: &[MenuAction]) -> Option<&MenuAction> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_menu, get_handler, MenuAction};
+    use super::{MenuAction, build_menu, get_handler};
     use crate::menu::MenuEntry;
     use ldtray::MenuItem;
     use std::cell::Cell;
@@ -275,9 +283,13 @@ mod tests {
 
         match &menu.items()[0] {
             MenuItem::Submenu { items, .. } => {
-                assert!(items
-                    .iter()
-                    .all(|item| matches!(item, MenuItem::Button { checked: Some(false), .. })));
+                assert!(items.iter().all(|item| matches!(
+                    item,
+                    MenuItem::Button {
+                        checked: Some(false),
+                        ..
+                    }
+                )));
             }
             item => panic!("expected submenu, got {item:?}"),
         }
@@ -332,6 +344,30 @@ mod tests {
 
         assert!(built.menu.is_empty());
         assert!(built.handlers.is_empty());
+    }
+
+    #[test]
+    fn conditional_entries_are_recreated_each_time_the_menu_is_built() {
+        let builds = Rc::new(Cell::new(0));
+        let builds_by_entry = Rc::clone(&builds);
+        let entries = vec![MenuEntry::conditional(move || {
+            let build = builds_by_entry.get() + 1;
+            builds_by_entry.set(build);
+            MenuEntry::button(format!("Build {build}"), None, || {})
+        })];
+
+        let first = build_menu(&entries).unwrap();
+        let second = build_menu(&entries).unwrap();
+
+        assert!(matches!(
+            &first.menu.items()[0],
+            MenuItem::Button { label, .. } if label == "Build 1"
+        ));
+        assert!(matches!(
+            &second.menu.items()[0],
+            MenuItem::Button { label, .. } if label == "Build 2"
+        ));
+        assert_eq!(builds.get(), 2);
     }
 
     fn invoke_callback(action: &MenuAction) {
