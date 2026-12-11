@@ -1,5 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+mod debug_println;
+
 mod alarm_scheduler;
 mod beep;
 mod menu;
