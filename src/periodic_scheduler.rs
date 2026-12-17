@@ -7,6 +7,8 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+const ALARM_LATENESS_TOLERANCE: Duration = Duration::from_secs(5);
+
 pub struct PeriodicScheduler {
     period: Arc<Mutex<Duration>>,
     period_updates: Sender<()>,
@@ -27,7 +29,7 @@ impl PeriodicScheduler {
         let (period_updates, updates) = mpsc::channel();
 
         let thread = thread::Builder::new()
-            .name("event-scheduler".to_owned())
+            .name("periodic-scheduler".to_owned())
             .spawn(move || {
                 loop {
                     let period = match scheduler_period.lock() {
@@ -37,16 +39,16 @@ impl PeriodicScheduler {
                             return;
                         }
                     };
-                    let now = Local::now();
-                    let elapsed_since_midnight =
-                        Duration::from_secs(u64::from(now.num_seconds_from_midnight()))
-                            + Duration::from_nanos(u64::from(now.nanosecond()));
 
                     match updates
-                        .recv_timeout(delay_until_next_event(elapsed_since_midnight, period))
+                        .recv_timeout(delay_until_next_event(elapsed_since_midnight_now(), period))
                     {
                         Ok(()) => {}
-                        Err(RecvTimeoutError::Timeout) => on_alarm(),
+                        Err(RecvTimeoutError::Timeout) => {
+                            if is_alarm_due(elapsed_since_midnight_now(), period) {
+                                on_alarm();
+                            }
+                        }
                         Err(RecvTimeoutError::Disconnected) => return,
                     }
                 }
@@ -80,6 +82,12 @@ impl PeriodicScheduler {
     }
 }
 
+fn elapsed_since_midnight_now() -> Duration {
+    let now = Local::now();
+    Duration::from_secs(u64::from(now.num_seconds_from_midnight()))
+        + Duration::from_nanos(u64::from(now.nanosecond()))
+}
+
 fn delay_until_next_event(elapsed_since_midnight: Duration, period: Duration) -> Duration {
     let elapsed = elapsed_since_midnight.as_nanos();
     let period = period.as_nanos();
@@ -91,9 +99,17 @@ fn delay_until_next_event(elapsed_since_midnight: Duration, period: Duration) ->
     }
 }
 
+fn is_alarm_due(elapsed_since_midnight: Duration, period: Duration) -> bool {
+    let period_nanos = period.as_nanos();
+    let lateness = elapsed_since_midnight.as_nanos() % period_nanos;
+    let tolerance = ALARM_LATENESS_TOLERANCE.min(period / 2).as_nanos();
+
+    lateness <= tolerance
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{PeriodicScheduler, delay_until_next_event};
+    use super::{PeriodicScheduler, delay_until_next_event, is_alarm_due};
     use std::time::Duration;
 
     #[test]
@@ -118,6 +134,21 @@ mod tests {
             ),
             Duration::from_millis(500)
         );
+    }
+
+    #[test]
+    fn skips_timeouts_that_wake_well_after_the_scheduled_alarm() {
+        let period = Duration::from_secs(60);
+
+        assert!(is_alarm_due(Duration::from_secs(60), period));
+        assert!(is_alarm_due(
+            Duration::from_secs(60) + Duration::from_millis(500),
+            period
+        ));
+        assert!(!is_alarm_due(
+            Duration::from_secs(60) + Duration::from_secs(10),
+            period
+        ));
     }
 
     #[test]
