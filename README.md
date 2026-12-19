@@ -1,61 +1,35 @@
 # <img src="docs/images/icon32.png" width="32" height="32" alt="MindSysTick icon"> MindSysTick
-<table>
-  <tr>
-    <td width="40%" valign="top">
-        Makes a beep every X minutes to remind you that X minutes have passed. 
-        <br>
-        <br>
-        Useful if you often lose track of time while working on a problem. 
 
-### It's lightweight!
+<img src="docs/images/Screenshot1.png" alt="Period menu" align="right" width=50% hspace="12" />
+Makes a beep every X minutes to remind you that X minutes have passed. 
+<br>
+<br>
+Useful if you often lose track of time while working on a problem. 
+
+<h3>It's lightweight!</h3>
+
 Uses only about 1.2 MB of ram.
 Suspends itself when inactive.
-    </td>
-    <td width="60%" valign="top">
-        <img src="docs/images/Screenshot1.png" alt="Screenshot1">
-    </td>
-  </tr>
-</table>
+
+<br clear="all">
 
 ## Features
-<table>
-<tr>
-  <td width="60%" valign="top">
-    <img src="docs/images/Screenshot2.png" alt="Screenshot2">
-  </td>
-  <td width="40%" valign="top">
 
-### Volume levels!
-    
-  </td>
-</tr>
-</table>
+<img src="docs/images/Screenshot2.png" alt="Volume menu" align="left" width=50% hspace="12" />
+<h3>Volume levels!</h3>
 
-<table>
-<tr>
-  <td width="40%" valign="top">
+<br clear="all">
 
-### Option to suspend the beeps e.g. when watching a movie!
+<img src="docs/images/Screenshot3.png" alt="Suspend alarm menu" align="right" width=50% hspace="12" />
+<h3>Option to suspend the beeps e.g. when watching a movie!</h3>
 
-  </td>
-  <td width="60%" valign="top">
-    <img src="docs/images/Screenshot3.png" alt="Screenshot3">
-  </td>
-</tr>
-</table>
-<table>
-<tr>
-  <td width="60%" valign="top">
-    <img src="docs/images/Screenshot4.png" alt="Screenshot4">
-  </td>
-  <td width="40%" valign="top">
+<br clear="all">
 
-### Multiple tunes!
+<img src="docs/images/Screenshot4.png" alt="Tunes menu" align="left" width=50% hspace="12" />
+<h3>Multiple tunes!</h3>
 (open for contribution)
 
-  </td>
-</tr>
-</table>
+<br clear="all">
 
 ## Installation 
 1. Download the repository 
