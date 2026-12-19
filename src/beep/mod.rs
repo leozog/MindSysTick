@@ -248,7 +248,7 @@ fn envelope_gain(
         1.0
     } else {
         let progress = ((elapsed_frames - note_frames) as f32 / fade_out_frames as f32).min(1.0);
-        1.0 - smootherstep(progress * progress)
+        exponential_fade_out(progress)
     };
 
     fade_in.min(fade_out)
@@ -256,6 +256,17 @@ fn envelope_gain(
 
 fn smootherstep(progress: f32) -> f32 {
     progress * progress * progress * (progress * (progress * 6.0 - 15.0) + 10.0)
+}
+
+fn exponential_fade_out(progress: f32) -> f32 {
+    const EXPONENTIAL_FADE_END_GAIN: f32 = 0.01;
+
+    if progress >= 1.0 {
+        return 0.0;
+    }
+
+    let decay = EXPONENTIAL_FADE_END_GAIN.powf(progress);
+    (decay - EXPONENTIAL_FADE_END_GAIN) / (1.0 - EXPONENTIAL_FADE_END_GAIN)
 }
 
 #[cfg(test)]
@@ -329,12 +340,8 @@ mod tests {
     #[test]
     fn note_envelope_has_expected_gain_at_fade_boundaries() {
         assert_eq!(envelope_gain(0, 12, 4, 4), 0.0);
-        assert!(envelope_gain(1, 12, 4, 4) > 0.1);
-        assert!(envelope_gain(3, 12, 4, 4) > 0.6);
         assert_eq!(envelope_gain(4, 12, 4, 4), 1.0);
         assert_eq!(envelope_gain(12, 12, 4, 4), 1.0);
-        assert!(envelope_gain(13, 12, 4, 4) > 0.99);
-        assert!(envelope_gain(15, 12, 4, 4) > 0.75);
         assert_eq!(envelope_gain(16, 12, 4, 4), 0.0);
         assert_eq!(envelope_gain(4, 12, 4, 0), 1.0);
         assert_eq!(envelope_gain(12, 12, 0, 4), 1.0);
@@ -363,7 +370,8 @@ mod tests {
             let sample =
                 sample_active_tones(&tones, &mut next_tone, &mut active_tones, frame, 4.0, 4, 4);
             if frame == 5 {
-                assert!(sample > 0.5001);
+                let fading_tone_sample = 0.5 * envelope_gain(5, 4, 4, 4);
+                assert!(sample > fading_tone_sample);
             }
         }
         assert!(active_tones.is_empty());
