@@ -1,12 +1,12 @@
 use crate::alarm_scheduler::AlarmScheduler;
 use crate::menu::MenuEntry;
 use crate::settings::Settings;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{self, ErrorKind};
 use std::sync::{Arc, Mutex};
 
-const DEFAULT_VOLUME: u8 = 30;
-const VOLUME_OPTIONS: [(&str, u8); 4] = [("Mute", 0), ("Low", 10), ("Medium", 30), ("High", 50)];
+const DEFAULT_VOLUME: u8 = 50;
+const VOLUME_OPTIONS: [(&str, u8); 4] = [("Mute", 0), ("Low", 25), ("Medium", 50), ("High", 75)];
 
 pub fn load(settings: &Mutex<Settings>) -> io::Result<u8> {
     let initial_volume = {
@@ -99,7 +99,7 @@ fn volume_options(initial_volume: u8) -> Vec<(String, u8)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load, validate_saved_volume, volume_options, DEFAULT_VOLUME};
+    use super::{DEFAULT_VOLUME, load, validate_saved_volume, volume_options};
     use crate::settings::Settings;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
@@ -115,10 +115,7 @@ mod tests {
         assert!(validate_saved_volume(Some(&json!(101))).is_err());
         assert!(validate_saved_volume(Some(&json!(-1))).is_err());
         assert!(validate_saved_volume(Some(&json!("55"))).is_err());
-        assert_eq!(
-            validate_saved_volume(Some(&json!(30))).unwrap(),
-            DEFAULT_VOLUME
-        );
+        assert_eq!(validate_saved_volume(Some(&json!(30))).unwrap(), 30);
     }
 
     #[test]
