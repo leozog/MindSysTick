@@ -1,6 +1,6 @@
 # <img src="docs/images/icon32.png" width="32" height="32" alt="MindSysTick icon"> MindSysTick
 
-<img src="docs/images/Screenshot1.png" alt="Period menu" align="right" width=50% hspace="12" />
+<img src="docs/images/Screenshot1.png" alt="Period menu" align="right" hspace="12" />
 Makes a beep every X minutes to remind you that X minutes have passed. 
 <br>
 <br>
@@ -15,17 +15,17 @@ Suspends itself when inactive.
 
 ## Features
 
-<img src="docs/images/Screenshot2.png" alt="Volume menu" align="left" width=50% hspace="12" />
+<img src="docs/images/Screenshot2.png" alt="Volume menu" align="left" hspace="12" />
 <h3>Volume levels!</h3>
 
 <br clear="all">
 
-<img src="docs/images/Screenshot3.png" alt="Suspend alarm menu" align="right" width=50% hspace="12" />
+<img src="docs/images/Screenshot3.png" alt="Suspend alarm menu" align="right" hspace="12" />
 <h3>Option to suspend the beeps e.g. when watching a movie!</h3>
 
 <br clear="all">
 
-<img src="docs/images/Screenshot4.png" alt="Tunes menu" align="left" width=50% hspace="12" />
+<img src="docs/images/Screenshot4.png" alt="Tunes menu" align="left" hspace="12" />
 <h3>Multiple tunes!</h3>
 (open for contribution)
 
