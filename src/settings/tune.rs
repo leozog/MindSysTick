@@ -1,22 +1,34 @@
 use crate::alarm_scheduler::AlarmScheduler;
 use crate::menu::MenuEntry;
-use crate::resources::tunes::{Tune, DEFAULT_TUNE, TUNES};
+use crate::resources::tunes::{Tune, TUNES};
 use crate::settings::Settings;
 use serde_json::{json, Value};
 use std::io::{self, ErrorKind};
 use std::sync::{Arc, Mutex};
+
+const DEFAULT_TUNE_NAME: &str = "Beep Boop";
 
 pub fn load(settings: &Mutex<Settings>) -> io::Result<Tune> {
     let initial_tune = {
         let mut settings = settings
             .lock()
             .map_err(|error| io::Error::other(format!("settings lock poisoned: {error}")))?;
+        let default_tune = TUNES
+            .iter()
+            .copied()
+            .find(|tune| tune.name == DEFAULT_TUNE_NAME)
+            .ok_or_else(|| {
+                io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("default alarm tune is not available: {DEFAULT_TUNE_NAME}"),
+                )
+            })?;
         match validate_saved_tune(settings.tune_name.as_ref()) {
             Ok(tune) => tune,
             Err(error) => {
                 eprintln!("Invalid saved tune; using the default: {error}");
-                settings.tune_name = Some(json!(DEFAULT_TUNE.name));
-                DEFAULT_TUNE
+                settings.tune_name = Some(json!(default_tune.name));
+                default_tune
             }
         }
     };
@@ -89,7 +101,8 @@ fn validate_tune(tune: Tune) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load, validate_saved_tune, DEFAULT_TUNE};
+    use super::{load, validate_saved_tune, DEFAULT_TUNE_NAME};
+    use crate::resources::tunes::TUNES;
     use crate::settings::Settings;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
@@ -99,8 +112,24 @@ mod tests {
         assert!(validate_saved_tune(Some(&json!("not a tune"))).is_err());
         assert!(validate_saved_tune(Some(&json!(55))).is_err());
         assert_eq!(
-            validate_saved_tune(Some(&json!(DEFAULT_TUNE.name))).unwrap(),
-            DEFAULT_TUNE
+            validate_saved_tune(Some(&json!(DEFAULT_TUNE_NAME)))
+                .unwrap()
+                .name,
+            DEFAULT_TUNE_NAME
+        );
+    }
+
+    #[test]
+    fn missing_saved_tune_uses_the_default_from_the_tune_table() {
+        let settings = Arc::new(Mutex::new(Settings::default()));
+
+        let initial_tune = load(settings.as_ref()).unwrap();
+
+        assert_eq!(initial_tune.name, DEFAULT_TUNE_NAME);
+        assert!(TUNES.iter().any(|tune| *tune == initial_tune));
+        assert_eq!(
+            settings.lock().unwrap().tune_name,
+            Some(json!(DEFAULT_TUNE_NAME))
         );
     }
 
@@ -117,6 +146,6 @@ mod tests {
         let settings = settings.lock().unwrap();
         assert_eq!(settings.period_seconds, Some(json!(420)));
         assert_eq!(settings.volume, Some(json!(55)));
-        assert_eq!(settings.tune_name, Some(json!(DEFAULT_TUNE.name)));
+        assert_eq!(settings.tune_name, Some(json!(DEFAULT_TUNE_NAME)));
     }
 }

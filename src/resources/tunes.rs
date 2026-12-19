@@ -1,4 +1,4 @@
-use crate::beep::{Tone, pause, tone, tone_with_volume};
+use crate::beep::{pause, tone, tone_with_volume, Tone};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tune {
@@ -6,16 +6,7 @@ pub struct Tune {
     pub tune: &'static [Tone],
 }
 
-pub const DEFAULT_TUNE: Tune = Tune {
-    name: "Buzz Buzz",
-    tune: &[
-        tone_with_volume(110.0, 0.8, 350),
-        pause(100),
-        tone_with_volume(110.0, 0.8, 350),
-    ],
-};
-
-pub static TUNES: [Tune; 5] = [
+pub const TUNES: [Tune; 5] = [
     Tune {
         name: "Beep",
         tune: &[tone(880.0, 250)],
@@ -28,7 +19,14 @@ pub static TUNES: [Tune; 5] = [
         name: "Buzz",
         tune: &[tone_with_volume(110.0, 0.8, 350)],
     },
-    DEFAULT_TUNE,
+    Tune {
+        name: "Buzz Buzz",
+        tune: &[
+            tone_with_volume(110.0, 0.8, 350),
+            pause(100),
+            tone_with_volume(110.0, 0.8, 350),
+        ],
+    },
     Tune {
         name: "Submarine Dive",
         tune: &[
