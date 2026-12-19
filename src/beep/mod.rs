@@ -101,8 +101,14 @@ pub fn beep(
     stream.play()?;
 
     match completion_receiver.recv()? {
-        Ok(()) => Ok(()),
-        Err(error) => Err(error.into()),
+        Ok(()) => {
+            stream.pause()?;
+            Ok(())
+        }
+        Err(error) => {
+            stream.pause()?;
+            Err(error.into())
+        }
     }
 }
 
@@ -200,14 +206,21 @@ fn envelope_gain(elapsed_frames: u64, note_frames: u64, fade_frames: u64) -> f32
         return 1.0;
     }
 
-    let fade_in = (elapsed_frames as f32 / fade_frames as f32).min(1.0);
+    let fade_in_progress = (elapsed_frames as f32 / fade_frames as f32).min(1.0);
+    let fade_in = smootherstep(fade_in_progress);
     let fade_out = if elapsed_frames <= note_frames {
         1.0
     } else {
-        (1.0 - (elapsed_frames - note_frames) as f32 / fade_frames as f32).max(0.0)
+        let fade_out_progress =
+            ((elapsed_frames - note_frames) as f32 / fade_frames as f32).min(1.0);
+        1.0 - smootherstep(fade_out_progress)
     };
 
     fade_in.min(fade_out)
+}
+
+fn smootherstep(progress: f32) -> f32 {
+    progress * progress * progress * (progress * (progress * 6.0 - 15.0) + 10.0)
 }
 
 #[cfg(test)]
