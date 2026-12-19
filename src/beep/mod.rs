@@ -144,16 +144,16 @@ where
     let (completion_sender, completion_receiver) =
         std::sync::mpsc::sync_channel::<Result<(), String>>(1);
     let error_sender = completion_sender.clone();
-    let mut additional_chunks = 4_u64; // there is an audio glitch if the stream is not completely silent at the end
+    let mut additional_chunks = 2_u64; // there is an audio glitch if the stream is not completely silent at the end
 
     let stream = device.build_output_stream(
         config,
         move |output: &mut [T], _| {
             if next_tone == tones.len() && active_tones.is_empty() {
-                additional_chunks -= 1;
                 if additional_chunks == 0 {
                     let _ = completion_sender.try_send(Ok(()));
                 }
+                additional_chunks -= 1;
             }
 
             for frame in output.chunks_mut(channels) {
@@ -165,8 +165,7 @@ where
                     sample_rate,
                     fade_in_frames,
                     fade_out_frames,
-                )
-                .clamp(-1.0, 1.0);
+                );
                 frame_index = frame_index.saturating_add(1);
                 let sample = T::from_sample(value);
 
