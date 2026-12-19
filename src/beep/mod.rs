@@ -18,7 +18,8 @@ struct FramedTone {
 pub fn beep(
     tones: &[Tone],
     volume: f32,
-    fade_time: Duration,
+    fade_in_time: Duration,
+    fade_out_time: Duration,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
         return Err("Volume must be between 0.0 and 1.0".into());
@@ -51,7 +52,8 @@ pub fn beep(
     let mut total_frames = 0_u64;
     let mut start_frame = 0_u64;
     let mut sequenced_tones = Vec::with_capacity(tones.len());
-    let fade_frames = (sample_rate as f64 * fade_time.as_secs_f64()).ceil() as u64;
+    let fade_in_frames = (sample_rate as f64 * fade_in_time.as_secs_f64()).ceil() as u64;
+    let fade_out_frames = (sample_rate as f64 * fade_out_time.as_secs_f64()).ceil() as u64;
 
     for tone in tones {
         if tone.duration.is_zero() {
@@ -79,19 +81,31 @@ pub fn beep(
         return Ok(());
     }
 
+    macro_rules! create_stream_with_type {
+        ($sample_type:ty) => {
+            create_stream::<$sample_type>(
+                &device,
+                config,
+                sequenced_tones,
+                fade_in_frames,
+                fade_out_frames,
+            )?
+        };
+    }
+
     let (stream, completion_receiver) = match sample_format {
-        SampleFormat::I8 => create_stream::<i8>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::I16 => create_stream::<i16>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::I24 => create_stream::<I24>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::I32 => create_stream::<i32>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::I64 => create_stream::<i64>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::U8 => create_stream::<u8>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::U16 => create_stream::<u16>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::U24 => create_stream::<U24>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::U32 => create_stream::<u32>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::U64 => create_stream::<u64>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::F32 => create_stream::<f32>(&device, config, sequenced_tones, fade_frames)?,
-        SampleFormat::F64 => create_stream::<f64>(&device, config, sequenced_tones, fade_frames)?,
+        SampleFormat::I8 => create_stream_with_type!(i8),
+        SampleFormat::I16 => create_stream_with_type!(i16),
+        SampleFormat::I24 => create_stream_with_type!(I24),
+        SampleFormat::I32 => create_stream_with_type!(i32),
+        SampleFormat::I64 => create_stream_with_type!(i64),
+        SampleFormat::U8 => create_stream_with_type!(u8),
+        SampleFormat::U16 => create_stream_with_type!(u16),
+        SampleFormat::U24 => create_stream_with_type!(U24),
+        SampleFormat::U32 => create_stream_with_type!(u32),
+        SampleFormat::U64 => create_stream_with_type!(u64),
+        SampleFormat::F32 => create_stream_with_type!(f32),
+        SampleFormat::F64 => create_stream_with_type!(f64),
         SampleFormat::DsdU8 | SampleFormat::DsdU16 | SampleFormat::DsdU32 => {
             return Err("DSD audio sample formats are not supported".into());
         }
@@ -116,7 +130,8 @@ fn create_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     tones: Vec<FramedTone>,
-    fade_frames: u64,
+    fade_in_frames: u64,
+    fade_out_frames: u64,
 ) -> Result<(cpal::Stream, std::sync::mpsc::Receiver<Result<(), String>>), cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
@@ -148,7 +163,8 @@ where
                     &mut active_tones,
                     frame_index,
                     sample_rate,
-                    fade_frames,
+                    fade_in_frames,
+                    fade_out_frames,
                 )
                 .clamp(-1.0, 1.0);
                 frame_index = frame_index.saturating_add(1);
@@ -172,7 +188,8 @@ fn sample_active_tones(
     active_tones: &mut Vec<usize>,
     frame: u64,
     sample_rate: f32,
-    fade_frames: u64,
+    fade_in_frames: u64,
+    fade_out_frames: u64,
 ) -> f32 {
     while *next_tone < tones.len() && tones[*next_tone].start_frame <= frame {
         active_tones.push(*next_tone);
@@ -184,10 +201,16 @@ fn sample_active_tones(
     while active_index < active_tones.len() {
         let tone = &tones[active_tones[active_index]];
         let elapsed_frames = frame - tone.start_frame;
-        if elapsed_frames >= tone.frames.saturating_add(fade_frames) {
+        if elapsed_frames >= tone.frames.saturating_add(fade_out_frames) {
             active_tones.swap_remove(active_index);
         } else {
-            sample += tone_sample(tone, elapsed_frames, sample_rate, fade_frames);
+            sample += tone_sample(
+                tone,
+                elapsed_frames,
+                sample_rate,
+                fade_in_frames,
+                fade_out_frames,
+            );
             active_index += 1;
         }
     }
@@ -195,25 +218,37 @@ fn sample_active_tones(
     sample
 }
 
-fn tone_sample(tone: &FramedTone, elapsed_frames: u64, sample_rate: f32, fade_frames: u64) -> f32 {
-    let gain = envelope_gain(elapsed_frames, tone.frames, fade_frames);
+fn tone_sample(
+    tone: &FramedTone,
+    elapsed_frames: u64,
+    sample_rate: f32,
+    fade_in_frames: u64,
+    fade_out_frames: u64,
+) -> f32 {
+    let gain = envelope_gain(elapsed_frames, tone.frames, fade_in_frames, fade_out_frames);
     let phase = (elapsed_frames as f32 * TAU * tone.frequency / sample_rate) % TAU;
     phase.sin() * tone.volume * gain
 }
 
-fn envelope_gain(elapsed_frames: u64, note_frames: u64, fade_frames: u64) -> f32 {
-    if fade_frames == 0 {
-        return 1.0;
-    }
-
-    let fade_in_progress = (elapsed_frames as f32 / fade_frames as f32).min(1.0);
-    let fade_in = smootherstep(fade_in_progress);
-    let fade_out = if elapsed_frames <= note_frames {
+fn envelope_gain(
+    elapsed_frames: u64,
+    note_frames: u64,
+    fade_in_frames: u64,
+    fade_out_frames: u64,
+) -> f32 {
+    let fade_in = if fade_in_frames == 0 {
         1.0
     } else {
-        let fade_out_progress =
-            ((elapsed_frames - note_frames) as f32 / fade_frames as f32).min(1.0);
-        1.0 - smootherstep(fade_out_progress)
+        let progress = (elapsed_frames as f32 / fade_in_frames as f32).min(1.0);
+        smootherstep(progress)
+    };
+    let fade_out = if elapsed_frames <= note_frames {
+        1.0
+    } else if fade_out_frames == 0 {
+        1.0
+    } else {
+        let progress = ((elapsed_frames - note_frames) as f32 / fade_out_frames as f32).min(1.0);
+        1.0 - smootherstep(progress * progress)
     };
 
     fade_in.min(fade_out)
@@ -241,6 +276,7 @@ mod tests {
                     }],
                     1.0,
                     Duration::ZERO,
+                    Duration::ZERO,
                 )
                 .is_err()
             );
@@ -258,6 +294,7 @@ mod tests {
                         duration: Duration::from_millis(1),
                     }],
                     1.0,
+                    Duration::ZERO,
                     Duration::ZERO,
                 )
                 .is_err()
@@ -277,6 +314,7 @@ mod tests {
                     }],
                     volume,
                     Duration::ZERO,
+                    Duration::ZERO,
                 )
                 .is_err()
             );
@@ -285,15 +323,21 @@ mod tests {
 
     #[test]
     fn empty_sequence_does_not_require_an_audio_device() {
-        assert!(beep(&[], 1.0, Duration::ZERO).is_ok());
+        assert!(beep(&[], 1.0, Duration::ZERO, Duration::ZERO).is_ok());
     }
 
     #[test]
     fn note_envelope_has_expected_gain_at_fade_boundaries() {
-        assert_eq!(envelope_gain(0, 12, 4), 0.0);
-        assert_eq!(envelope_gain(4, 12, 4), 1.0);
-        assert_eq!(envelope_gain(12, 12, 4), 1.0);
-        assert_eq!(envelope_gain(16, 12, 4), 0.0);
+        assert_eq!(envelope_gain(0, 12, 4, 4), 0.0);
+        assert!(envelope_gain(1, 12, 4, 4) > 0.1);
+        assert!(envelope_gain(3, 12, 4, 4) > 0.6);
+        assert_eq!(envelope_gain(4, 12, 4, 4), 1.0);
+        assert_eq!(envelope_gain(12, 12, 4, 4), 1.0);
+        assert!(envelope_gain(13, 12, 4, 4) > 0.99);
+        assert!(envelope_gain(15, 12, 4, 4) > 0.75);
+        assert_eq!(envelope_gain(16, 12, 4, 4), 0.0);
+        assert_eq!(envelope_gain(4, 12, 4, 0), 1.0);
+        assert_eq!(envelope_gain(12, 12, 0, 4), 1.0);
     }
 
     #[test]
@@ -317,9 +361,9 @@ mod tests {
         let mut active_tones = Vec::new();
         for frame in 0..13 {
             let sample =
-                sample_active_tones(&tones, &mut next_tone, &mut active_tones, frame, 4.0, 4);
+                sample_active_tones(&tones, &mut next_tone, &mut active_tones, frame, 4.0, 4, 4);
             if frame == 5 {
-                assert!((sample - 0.5).abs() < 0.0001);
+                assert!(sample > 0.5001);
             }
         }
         assert!(active_tones.is_empty());
