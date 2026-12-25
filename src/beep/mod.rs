@@ -152,8 +152,9 @@ where
             if next_tone == tones.len() && active_tones.is_empty() {
                 if additional_chunks == 0 {
                     let _ = completion_sender.try_send(Ok(()));
+                } else {
+                    additional_chunks -= 1;
                 }
-                additional_chunks -= 1;
             }
 
             for frame in output.chunks_mut(channels) {
