@@ -6,7 +6,6 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use std::f32::consts::TAU;
-use std::time::Duration;
 
 struct FramedTone {
     frequency: f32,
@@ -14,14 +13,11 @@ struct FramedTone {
     waveform: Waveform,
     start_frame: u64,
     frames: u64,
+    fade_in_frames: u64,
+    fade_out_frames: u64,
 }
 
-pub fn beep(
-    tones: &[Tone],
-    volume: f32,
-    fade_in_time: Duration,
-    fade_out_time: Duration,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub fn beep(tones: &[Tone], volume: f32) -> Result<(), Box<dyn std::error::Error>> {
     if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
         return Err("Volume must be between 0.0 and 1.0".into());
     }
@@ -53,8 +49,6 @@ pub fn beep(
     let mut total_frames = 0_u64;
     let mut start_frame = 0_u64;
     let mut sequenced_tones = Vec::with_capacity(tones.len());
-    let fade_in_frames = (sample_rate as f64 * fade_in_time.as_secs_f64()).ceil() as u64;
-    let fade_out_frames = (sample_rate as f64 * fade_out_time.as_secs_f64()).ceil() as u64;
 
     for tone in tones {
         if tone.duration.is_zero() {
@@ -65,6 +59,8 @@ pub fn beep(
         }
 
         let frames = (sample_rate as f64 * tone.duration.as_secs_f64()) as u64;
+        let fade_in_frames = (sample_rate as f64 * tone.fade_in.as_secs_f64()).ceil() as u64;
+        let fade_out_frames = (sample_rate as f64 * tone.fade_out.as_secs_f64()).ceil() as u64;
         total_frames = total_frames.saturating_add(frames);
         let tone_volume = tone.volume * volume;
         if tone_volume > 0.0 {
@@ -74,6 +70,8 @@ pub fn beep(
                 waveform: tone.waveform,
                 start_frame,
                 frames,
+                fade_in_frames,
+                fade_out_frames,
             });
         }
         start_frame = start_frame.saturating_add(frames);
@@ -85,13 +83,7 @@ pub fn beep(
 
     macro_rules! create_stream_with_type {
         ($sample_type:ty) => {
-            create_stream::<$sample_type>(
-                &device,
-                config,
-                sequenced_tones,
-                fade_in_frames,
-                fade_out_frames,
-            )?
+            create_stream::<$sample_type>(&device, config, sequenced_tones)?
         };
     }
 
@@ -132,8 +124,6 @@ fn create_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     tones: Vec<FramedTone>,
-    fade_in_frames: u64,
-    fade_out_frames: u64,
 ) -> Result<(cpal::Stream, std::sync::mpsc::Receiver<Result<(), String>>), cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
@@ -166,8 +156,6 @@ where
                     &mut active_tones,
                     frame_index,
                     sample_rate,
-                    fade_in_frames,
-                    fade_out_frames,
                 );
                 frame_index = frame_index.saturating_add(1);
                 let sample = T::from_sample(value);
@@ -190,8 +178,6 @@ fn sample_active_tones(
     active_tones: &mut Vec<usize>,
     frame: u64,
     sample_rate: f32,
-    fade_in_frames: u64,
-    fade_out_frames: u64,
 ) -> f32 {
     while *next_tone < tones.len() && tones[*next_tone].start_frame <= frame {
         active_tones.push(*next_tone);
@@ -203,16 +189,10 @@ fn sample_active_tones(
     while active_index < active_tones.len() {
         let tone = &tones[active_tones[active_index]];
         let elapsed_frames = frame - tone.start_frame;
-        if elapsed_frames >= tone.frames.saturating_add(fade_out_frames) {
+        if elapsed_frames >= tone.frames.saturating_add(tone.fade_out_frames) {
             active_tones.swap_remove(active_index);
         } else {
-            sample += tone_sample(
-                tone,
-                elapsed_frames,
-                sample_rate,
-                fade_in_frames,
-                fade_out_frames,
-            );
+            sample += tone_sample(tone, elapsed_frames, sample_rate);
             active_index += 1;
         }
     }
@@ -220,17 +200,16 @@ fn sample_active_tones(
     sample
 }
 
-fn tone_sample(
-    tone: &FramedTone,
-    elapsed_frames: u64,
-    sample_rate: f32,
-    fade_in_frames: u64,
-    fade_out_frames: u64,
-) -> f32 {
+fn tone_sample(tone: &FramedTone, elapsed_frames: u64, sample_rate: f32) -> f32 {
     let phase = (elapsed_frames as f32 * TAU * tone.frequency / sample_rate) % TAU;
     let waveform_sample = waveform_sample(tone.waveform, phase);
     let waveform_loudness_gain = waveform_loudness_gain(tone.waveform);
-    let envelope_gain = envelope_gain(elapsed_frames, tone.frames, fade_in_frames, fade_out_frames);
+    let envelope_gain = envelope_gain(
+        elapsed_frames,
+        tone.frames,
+        tone.fade_in_frames,
+        tone.fade_out_frames,
+    );
     waveform_sample * waveform_loudness_gain * envelope_gain * tone.volume
 }
 
@@ -252,7 +231,7 @@ fn waveform_sample(waveform: Waveform, phase: f32) -> f32 {
 
 fn waveform_loudness_gain(waveform: Waveform) -> f32 {
     match waveform {
-        Waveform::Sine => 0.8,
+        Waveform::Sine => 0.7,
         Waveform::Square => 0.2,
         Waveform::Triangle => 1.0,
         Waveform::Sawtooth => 0.7,
@@ -316,10 +295,10 @@ mod tests {
                         volume: 0.5,
                         duration: Duration::from_millis(1),
                         waveform: Waveform::Sine,
+                        fade_in: Duration::ZERO,
+                        fade_out: Duration::ZERO,
                     }],
                     1.0,
-                    Duration::ZERO,
-                    Duration::ZERO,
                 )
                 .is_err()
             );
@@ -336,10 +315,10 @@ mod tests {
                         volume,
                         duration: Duration::from_millis(1),
                         waveform: Waveform::Sine,
+                        fade_in: Duration::ZERO,
+                        fade_out: Duration::ZERO,
                     }],
                     1.0,
-                    Duration::ZERO,
-                    Duration::ZERO,
                 )
                 .is_err()
             );
@@ -356,10 +335,10 @@ mod tests {
                         volume: 1.0,
                         duration: Duration::from_millis(1),
                         waveform: Waveform::Sine,
+                        fade_in: Duration::ZERO,
+                        fade_out: Duration::ZERO,
                     }],
                     volume,
-                    Duration::ZERO,
-                    Duration::ZERO,
                 )
                 .is_err()
             );
@@ -368,7 +347,7 @@ mod tests {
 
     #[test]
     fn empty_sequence_does_not_require_an_audio_device() {
-        assert!(beep(&[], 1.0, Duration::ZERO, Duration::ZERO).is_ok());
+        assert!(beep(&[], 1.0).is_ok());
     }
 
     #[test]
@@ -390,6 +369,8 @@ mod tests {
                 waveform: Waveform::Sine,
                 start_frame: 0,
                 frames: 4,
+                fade_in_frames: 4,
+                fade_out_frames: 4,
             },
             FramedTone {
                 frequency: 1.0,
@@ -397,14 +378,15 @@ mod tests {
                 waveform: Waveform::Sine,
                 start_frame: 4,
                 frames: 4,
+                fade_in_frames: 4,
+                fade_out_frames: 4,
             },
         ];
 
         let mut next_tone = 0;
         let mut active_tones = Vec::new();
         for frame in 0..13 {
-            let sample =
-                sample_active_tones(&tones, &mut next_tone, &mut active_tones, frame, 4.0, 4, 4);
+            let sample = sample_active_tones(&tones, &mut next_tone, &mut active_tones, frame, 4.0);
             if frame == 5 {
                 let fading_tone_sample = 0.5 * envelope_gain(5, 4, 4, 4);
                 assert!(sample > fading_tone_sample);
@@ -438,9 +420,17 @@ mod tests {
         let default_tone = tone(440.0, 100);
         assert_eq!(default_tone.volume, 1.0);
         assert_eq!(default_tone.waveform, Waveform::Sine);
+        assert_eq!(default_tone.fade_in, Duration::from_millis(2));
+        assert_eq!(default_tone.fade_out, Duration::from_millis(20));
 
-        let customized_tone = tone(440.0, 100).waveform(Waveform::Square).volume(0.5);
+        let customized_tone = tone(440.0, 100)
+            .waveform(Waveform::Square)
+            .volume(0.5)
+            .fade_in(Duration::from_millis(5))
+            .fade_out(Duration::from_millis(10));
         assert_eq!(customized_tone.volume, 0.5);
         assert_eq!(customized_tone.waveform, Waveform::Square);
+        assert_eq!(customized_tone.fade_in, Duration::from_millis(5));
+        assert_eq!(customized_tone.fade_out, Duration::from_millis(10));
     }
 }

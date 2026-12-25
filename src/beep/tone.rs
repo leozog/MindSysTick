@@ -15,16 +15,20 @@ pub enum Waveform {
 pub struct Tone {
     pub frequency: f32,
     pub volume: f32,
-    pub duration: Duration,
     pub waveform: Waveform,
+    pub duration: Duration,
+    pub fade_in: Duration,
+    pub fade_out: Duration,
 }
 
 pub const fn tone(frequency: f32, duration_ms: u16) -> Tone {
     Tone {
         frequency,
         volume: 1.0,
-        duration: Duration::from_millis(duration_ms as u64),
         waveform: Waveform::Sine,
+        duration: Duration::from_millis(duration_ms as u64),
+        fade_in: Duration::from_millis(2),
+        fade_out: Duration::from_millis(20),
     }
 }
 
@@ -36,6 +40,16 @@ impl Tone {
 
     pub const fn waveform(mut self, waveform: Waveform) -> Self {
         self.waveform = waveform;
+        self
+    }
+
+    pub const fn fade_in(mut self, fade_in: Duration) -> Self {
+        self.fade_in = fade_in;
+        self
+    }
+
+    pub const fn fade_out(mut self, fade_out: Duration) -> Self {
+        self.fade_out = fade_out;
         self
     }
 }
