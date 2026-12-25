@@ -21,6 +21,9 @@ pub struct Tone {
     pub fade_out: Duration,
 }
 
+use super::Chord;
+
+#[allow(dead_code)]
 pub const fn tone(frequency: f32, duration_ms: u16) -> Tone {
     Tone {
         frequency,
@@ -32,7 +35,12 @@ pub const fn tone(frequency: f32, duration_ms: u16) -> Tone {
     }
 }
 
+#[allow(dead_code)]
 impl Tone {
+    pub const fn chord(self) -> Chord {
+        Chord::from_single(self)
+    }
+
     pub const fn volume(mut self, volume: f32) -> Self {
         self.volume = volume;
         self
@@ -54,6 +62,7 @@ impl Tone {
     }
 }
 
-pub const fn pause(duration_ms: u16) -> Tone {
-    tone(440.0, duration_ms).volume(0.0)
+#[allow(dead_code)]
+pub const fn pause(duration_ms: u16) -> Chord {
+    tone(440.0, duration_ms).volume(0.0).chord()
 }
