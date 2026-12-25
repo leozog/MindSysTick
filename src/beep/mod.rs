@@ -1,6 +1,6 @@
 mod tone;
 
-pub use self::tone::{Tone, pause, tone, tone_with_volume};
+pub use self::tone::{Tone, Waveform, pause, tone};
 use cpal::{
     FromSample, I24, SampleFormat, SizedSample, U24,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -11,6 +11,7 @@ use std::time::Duration;
 struct FramedTone {
     frequency: f32,
     volume: f32,
+    waveform: Waveform,
     start_frame: u64,
     frames: u64,
 }
@@ -70,6 +71,7 @@ pub fn beep(
             sequenced_tones.push(FramedTone {
                 frequency: tone.frequency,
                 volume: tone_volume,
+                waveform: tone.waveform,
                 start_frame,
                 frames,
             });
@@ -225,9 +227,36 @@ fn tone_sample(
     fade_in_frames: u64,
     fade_out_frames: u64,
 ) -> f32 {
-    let gain = envelope_gain(elapsed_frames, tone.frames, fade_in_frames, fade_out_frames);
     let phase = (elapsed_frames as f32 * TAU * tone.frequency / sample_rate) % TAU;
-    phase.sin() * tone.volume * gain
+    let waveform_sample = waveform_sample(tone.waveform, phase);
+    let waveform_loudness_gain = waveform_loudness_gain(tone.waveform);
+    let envelope_gain = envelope_gain(elapsed_frames, tone.frames, fade_in_frames, fade_out_frames);
+    waveform_sample * waveform_loudness_gain * envelope_gain * tone.volume
+}
+
+fn waveform_sample(waveform: Waveform, phase: f32) -> f32 {
+    let cycle_position = phase / TAU;
+    match waveform {
+        Waveform::Sine => phase.sin(),
+        Waveform::Square => {
+            if phase < std::f32::consts::PI {
+                1.0
+            } else {
+                -1.0
+            }
+        }
+        Waveform::Triangle => 1.0 - 4.0 * (cycle_position - 0.5).abs(),
+        Waveform::Sawtooth => 2.0 * cycle_position - 1.0,
+    }
+}
+
+fn waveform_loudness_gain(waveform: Waveform) -> f32 {
+    match waveform {
+        Waveform::Sine => 0.8,
+        Waveform::Square => 0.2,
+        Waveform::Triangle => 1.0,
+        Waveform::Sawtooth => 0.7,
+    }
 }
 
 fn envelope_gain(
@@ -272,7 +301,9 @@ fn exponential_fade_out(progress: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::tone::Tone;
-    use super::{FramedTone, beep, envelope_gain, sample_active_tones};
+    use super::{
+        FramedTone, Waveform, beep, envelope_gain, sample_active_tones, tone, waveform_sample,
+    };
     use std::time::Duration;
 
     #[test]
@@ -284,6 +315,7 @@ mod tests {
                         frequency,
                         volume: 0.5,
                         duration: Duration::from_millis(1),
+                        waveform: Waveform::Sine,
                     }],
                     1.0,
                     Duration::ZERO,
@@ -303,6 +335,7 @@ mod tests {
                         frequency: 440.0,
                         volume,
                         duration: Duration::from_millis(1),
+                        waveform: Waveform::Sine,
                     }],
                     1.0,
                     Duration::ZERO,
@@ -322,6 +355,7 @@ mod tests {
                         frequency: 440.0,
                         volume: 1.0,
                         duration: Duration::from_millis(1),
+                        waveform: Waveform::Sine,
                     }],
                     volume,
                     Duration::ZERO,
@@ -353,12 +387,14 @@ mod tests {
             FramedTone {
                 frequency: 1.0,
                 volume: 0.5,
+                waveform: Waveform::Sine,
                 start_frame: 0,
                 frames: 4,
             },
             FramedTone {
                 frequency: 1.0,
                 volume: 0.5,
+                waveform: Waveform::Sine,
                 start_frame: 4,
                 frames: 4,
             },
@@ -376,5 +412,35 @@ mod tests {
         }
         assert!(active_tones.is_empty());
         assert_eq!(next_tone, tones.len());
+    }
+
+    #[test]
+    fn waveforms_produce_expected_samples() {
+        assert_eq!(waveform_sample(Waveform::Square, 0.0), 1.0);
+        assert_eq!(
+            waveform_sample(Waveform::Square, std::f32::consts::PI),
+            -1.0
+        );
+        assert_eq!(waveform_sample(Waveform::Triangle, 0.0), -1.0);
+        assert_eq!(
+            waveform_sample(Waveform::Triangle, std::f32::consts::FRAC_PI_2),
+            0.0
+        );
+        assert_eq!(waveform_sample(Waveform::Sawtooth, 0.0), -1.0);
+        assert_eq!(
+            waveform_sample(Waveform::Sawtooth, std::f32::consts::PI),
+            0.0
+        );
+    }
+
+    #[test]
+    fn tone_defaults_can_be_overridden_with_chained_settings() {
+        let default_tone = tone(440.0, 100);
+        assert_eq!(default_tone.volume, 1.0);
+        assert_eq!(default_tone.waveform, Waveform::Sine);
+
+        let customized_tone = tone(440.0, 100).waveform(Waveform::Square).volume(0.5);
+        assert_eq!(customized_tone.volume, 0.5);
+        assert_eq!(customized_tone.waveform, Waveform::Square);
     }
 }
